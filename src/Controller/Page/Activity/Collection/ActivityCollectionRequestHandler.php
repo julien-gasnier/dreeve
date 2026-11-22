@@ -19,9 +19,9 @@ use App\Domain\Activity\Collection\ActivityCollectionRepository;
 use App\Domain\Activity\Collection\ActivityCollectionType;
 use App\Domain\Activity\Collection\ActivityCollectionWithActivities;
 use App\Domain\Activity\Collection\FindNumberOfActivitiesPerActivityCollection\FindNumberOfActivitiesPerActivityCollection;
+use App\Domain\Activity\Lap\ActivityLapDetector;
 use App\Domain\Activity\Lap\ActivityLapPowerCalculator;
 use App\Domain\Activity\Lap\ActivityLapPowers;
-use App\Domain\Activity\Lap\ActivityLapRepository;
 use App\Domain\Activity\Lap\ActivityLaps;
 use App\Domain\Activity\Lap\ActivityLapsSummary;
 use App\Domain\Activity\Media\ActivityMediaItem;
@@ -51,7 +51,7 @@ final readonly class ActivityCollectionRequestHandler
     public function __construct(
         private ActivityCollectionRepository $activityCollectionRepository,
         private ActivityRepository $activityRepository,
-        private ActivityLapRepository $activityLapRepository,
+        private ActivityLapDetector $activityLapDetector,
         private ActivityStreamRepository $activityStreamRepository,
         private QueryBus $queryBus,
         private Environment $twig,
@@ -107,7 +107,7 @@ final readonly class ActivityCollectionRequestHandler
         $allLaps = ActivityLaps::empty();
         if (ActivityCollectionType::EVENT === $activityCollection->getType()) {
             foreach ($activityCollectionWithActivities->getActivities() as $activity) {
-                $laps = $this->activityLapRepository->findBy($activity->getId());
+                $laps = $this->activityLapDetector->detect($activity->getId());
                 if ($laps->isEmpty()) {
                     continue;
                 }

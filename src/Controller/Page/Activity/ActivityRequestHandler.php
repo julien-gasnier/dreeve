@@ -14,9 +14,9 @@ use App\Domain\Activity\Collection\ActivityCollectionRepository;
 use App\Domain\Activity\DistributionChartsBuilder;
 use App\Domain\Activity\EnrichedActivityRepository;
 use App\Domain\Activity\GpxFileName;
+use App\Domain\Activity\Lap\ActivityLapDetector;
 use App\Domain\Activity\Lap\ActivityLapPowerCalculator;
 use App\Domain\Activity\Lap\ActivityLapPowers;
-use App\Domain\Activity\Lap\ActivityLapRepository;
 use App\Domain\Activity\Lap\ActivityLaps;
 use App\Domain\Activity\Lap\ActivityLapsSummary;
 use App\Domain\Activity\Lap\LapChart;
@@ -66,7 +66,7 @@ final readonly class ActivityRequestHandler
         private ActivityHeartRateRepository $activityHeartRateRepository,
         private CombinedActivityStreamRepository $combinedActivityStreamRepository,
         private ActivitySplitRepository $activitySplitRepository,
-        private ActivityLapRepository $activityLapRepository,
+        private ActivityLapDetector $activityLapDetector,
         private ActivityDrivetrainUsageRepository $activityDrivetrainUsageRepository,
         private ActivityCollectionRepository $activityCollectionRepository,
         private SettingsRepository $settingsRepository,
@@ -146,7 +146,7 @@ final readonly class ActivityRequestHandler
         $mediaItems = $this->mediaItemRepository->findByIds($activity->getMediaItemIds());
         $templateName = sprintf('html/activity/%s.html.twig', $activity->getSportType()->getTemplateName());
 
-        $laps = $this->activityLapRepository->findBy($activityId);
+        $laps = $this->activityLapDetector->detect($activityId);
         $lapPowers = $this->lapPowersFor($activityId, $laps);
         $lapChart = LapChart::create(
             laps: $laps,
