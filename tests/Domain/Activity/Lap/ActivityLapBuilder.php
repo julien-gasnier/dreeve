@@ -15,7 +15,7 @@ final class ActivityLapBuilder
     private ActivityLapId $lapId;
     private ActivityId $activityId;
     private int $lapNumber = 1;
-    private readonly string $name;
+    private readonly string $name = 'test';
     private int $elapsedTimeInSeconds = 120;
     private int $movingTimeInSeconds = 110;
     private Meter $distance;
@@ -30,7 +30,6 @@ final class ActivityLapBuilder
     {
         $this->lapId = ActivityLapId::fromUnprefixed('test');
         $this->activityId = ActivityId::fromUnprefixed('test');
-        $this->name = 'test';
         $this->distance = Meter::from(100);
         $this->elevationDifference = Meter::from(2);
         $this->averageSpeed = MetersPerSecond::from(3);
