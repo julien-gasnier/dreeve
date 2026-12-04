@@ -168,7 +168,6 @@ Feel: Feel
 'Filling up the bottles...': 'Remplissage des gourdes...'
 'Filter on KOM segments': 'Filtrer sur les segments KOM'
 'Filter on country': 'Filtrer par pays'
-'Filter on sport type': 'Filtrer par type de sport'
 'Filter on starred segments': 'Filtrer sur les segments favoris'
 'First activity in {countryName}': 'Première activité en {countryName}'
 'First-ever activity recorded': 'Première activité enregistrée'
@@ -317,6 +316,7 @@ Neutral: Neutre
 'Newer activity: {name}': 'Newer activity: {name}'
 'Next milestone': 'Prochain jalon'
 Night: Nuit
+'No': 'No'
 'No activities': 'Aucune activité'
 'No data available': 'Aucune donnée disponible'
 'No maintenance tasks': 'No maintenance tasks'
@@ -444,6 +444,7 @@ Speed: Vitesse
 'Speed & cadence sensor': 'Capteur de vitesse et de cadence'
 'Speed sensor': 'Capteur de vitesse'
 Splits: Intermédiaires
+'Sport type': 'Type de sport'
 'Sport variety': 'Variété de sports'
 Squash: Squash
 Stage: Stage
@@ -652,6 +653,7 @@ World: Monde
 Year: Année
 Yearly: Annuel
 'Yearly stats': 'Statistiques annuelles'
+'Yes': 'Yes'
 Yoga: Yoga
 "You weren't alone out there": "Vous n'étiez pas seul"
 'Your Dreeve badge': 'Votre badge Dreeve'
