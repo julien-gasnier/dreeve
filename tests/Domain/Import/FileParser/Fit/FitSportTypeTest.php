@@ -12,20 +12,32 @@ use PHPUnit\Framework\TestCase;
 class FitSportTypeTest extends TestCase
 {
     #[DataProvider('provideSportMappings')]
-    public function testResolve(?int $sport, ?int $subSport, ?SportType $expectedSportType): void
+    public function testToSportType(?int $sport, ?int $subSport, ?SportType $expectedSportType): void
     {
-        $this->assertSame($expectedSportType, FitSportType::resolve($sport, $subSport));
+        $this->assertSame($expectedSportType, FitSportType::fromSession(
+            sport: $sport,
+            subSport: $subSport,
+            sportProfileName: null,
+        )->toSportType());
     }
 
     #[DataProvider('provideSportProfileNameMappings')]
-    public function testResolveUsesSportProfileNameForGenericSport(string $sportProfileName, SportType $expectedSportType): void
+    public function testToSportTypeUsesSportProfileNameForGenericSport(string $sportProfileName, SportType $expectedSportType): void
     {
-        $this->assertSame($expectedSportType, FitSportType::resolve(0, 0, $sportProfileName));
+        $this->assertSame($expectedSportType, FitSportType::fromSession(
+            sport: 0,
+            subSport: 0,
+            sportProfileName: $sportProfileName,
+        )->toSportType());
     }
 
-    public function testResolveDoesNotLetSportProfileNameOverrideAKnownSport(): void
+    public function testToSportTypeDoesNotLetSportProfileNameOverrideAKnownSport(): void
     {
-        $this->assertSame(SportType::RIDE, FitSportType::resolve(2, null, 'Padel'));
+        $this->assertSame(SportType::RIDE, FitSportType::fromSession(
+            sport: 2,
+            subSport: null,
+            sportProfileName: 'Padel',
+        )->toSportType());
     }
 
     /**

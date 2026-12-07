@@ -13,6 +13,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
 use App\Infrastructure\CQRS\Command\SuppressesFlashMessage;
+use App\Infrastructure\Serialization\Input;
 
 #[SuppressesFlashMessage]
 final readonly class QueueAutomationRulesBackfill extends DomainCommand implements DeserializableCommand
@@ -25,16 +26,16 @@ final readonly class QueueAutomationRulesBackfill extends DomainCommand implemen
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
         return new self(
-            AutomationRuleIds::fromArray(array_map(
+            automationRuleIds: AutomationRuleIds::fromArray(array_map(
                 AutomationRuleId::fromPrefixedOrUnprefixed(...),
-                self::parseIdList($payload, 'automationRuleIds')
+                $input->strings('automationRuleIds') ?: throw CouldNotDeserializeCommand::invalidPayload('A non-empty "automationRuleIds" list is required.'),
             )),
-            ActivityIds::fromArray(array_map(
+            activityIds: ActivityIds::fromArray(array_map(
                 ActivityId::fromPrefixedOrUnprefixed(...),
-                self::parseIdList($payload, 'activityIds')
+                $input->strings('activityIds') ?: throw CouldNotDeserializeCommand::invalidPayload('A non-empty "activityIds" list is required.'),
             )),
         );
     }
@@ -47,28 +48,5 @@ final readonly class QueueAutomationRulesBackfill extends DomainCommand implemen
     public function getActivityIds(): ActivityIds
     {
         return $this->activityIds;
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     *
-     * @return list<string>
-     */
-    private static function parseIdList(array $payload, string $key): array
-    {
-        $ids = $payload[$key] ?? null;
-        if (!is_array($ids) || [] === $ids || !array_is_list($ids)) {
-            throw CouldNotDeserializeCommand::invalidPayload(sprintf('A non-empty "%s" list is required.', $key));
-        }
-
-        $parsed = [];
-        foreach ($ids as $id) {
-            if (!is_string($id) || '' === trim($id)) {
-                throw CouldNotDeserializeCommand::invalidPayload(sprintf('Each "%s" entry must be a non-empty string.', $key));
-            }
-            $parsed[] = trim($id);
-        }
-
-        return $parsed;
     }
 }

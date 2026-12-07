@@ -11,6 +11,7 @@ import LazyLoad from "../libraries/lazyload.min";
 import initDataTables from "./features/data-table/data-table-manager";
 import initLocalTableSorters from "./features/data-table/local-table-sorter";
 import initFullscreen from "./components/fullscreen";
+import initCopyToClipboard from "./components/copy-to-clipboard";
 import initLightGalleries from "./components/light-gallery";
 import initAsyncContent from "./components/async-content";
 import initKeyboardShortcuts from "./components/keyboard-shortcut";
@@ -46,6 +47,7 @@ const initElements = (rootNode) => {
     chartManager.init(rootNode, isDarkModeEnabled());
     initLeafletMaps(rootNode);
     initFullscreen(rootNode);
+    initCopyToClipboard(rootNode);
     initLightGalleries(rootNode);
     scrollTo.init(rootNode);
     initAsyncContent(rootNode);

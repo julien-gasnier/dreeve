@@ -4,27 +4,24 @@ declare(strict_types=1);
 
 namespace App\Application\Import\StravaImport\ImportSegments;
 
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Domain\Segment\SegmentRepository;
 use App\Domain\Settings\SettingsRepository;
 use App\Domain\Strava\RateLimit\StravaRateLimitHasBeenReached;
 use App\Domain\Strava\Strava;
 use App\Infrastructure\CQRS\Command\Command;
 use App\Infrastructure\CQRS\Command\CommandHandler;
-use App\Infrastructure\DependencyInjection\Mutex\WithMutex;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 use App\Infrastructure\ValueObject\Geography\EncodedPolyline;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Exception\ResponseException;
 
-#[WithMutex(lockName: LockName::IMPORT_DATA)]
 final readonly class ImportSegmentsCommandHandler implements CommandHandler
 {
     public function __construct(
         private SegmentRepository $segmentRepository,
         private SettingsRepository $settingsRepository,
         private Strava $strava,
-        private Mutex $mutex,
+        private ImportDataLock $importDataLock,
     ) {
     }
 
@@ -46,7 +43,7 @@ final readonly class ImportSegmentsCommandHandler implements CommandHandler
             $segment = $this->segmentRepository->find($segmentId);
             try {
                 $stravaSegment = $this->strava->getSegment($segmentId);
-                $this->mutex->heartbeat();
+                $this->importDataLock->heartbeat();
 
                 $segment = $segment
                     ->withPolyline(

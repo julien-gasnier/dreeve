@@ -7,6 +7,7 @@ namespace App\Domain\Challenge\Consistency;
 use App\Domain\Activity\SportType\SportType;
 use App\Domain\Activity\SportType\SportTypes;
 use App\Domain\Dashboard\InvalidDashboardLayout;
+use App\Infrastructure\Serialization\Input;
 use App\Infrastructure\ValueObject\Collection;
 
 /**
@@ -98,75 +99,57 @@ final class ConsistencyChallenges extends Collection
         ];
     }
 
-    /**
-     * @param array<int, mixed> $items
-     */
-    public static function fromConfig(array $items): self
+    public static function fromConfig(Input $config): self
     {
-        if ([] === $items) {
+        if (!$config->has('challenges') || [] === $config->array('challenges')) {
             // Make sure this new feature is backwards compatible.
             // Use the old default configuration.
-            $items = self::getDefaultConfig();
+            $config = Input::from(['challenges' => self::getDefaultConfig()]);
         }
 
         $consistencyChallenges = [];
-        foreach ($items as $challengeConfig) {
-            if (!is_array($challengeConfig)) {
-                throw new InvalidDashboardLayout('Invalid Challenge configuration provided');
-            }
-
+        foreach ($config->inputs('challenges') ?? throw new InvalidDashboardLayout('Invalid Challenge configuration provided') as $challengeConfig) {
             foreach (['label', 'type', 'goal', 'sportTypesToInclude'] as $requiredKey) {
-                if (array_key_exists($requiredKey, $challengeConfig)) {
+                if ($challengeConfig->has($requiredKey)) {
                     continue;
                 }
                 throw new InvalidDashboardLayout(sprintf('"%s" property is required', $requiredKey));
             }
 
-            if (empty($challengeConfig['label'])) {
-                throw new InvalidDashboardLayout('"label" property cannot be empty');
-            }
+            $label = $challengeConfig->string('label') ?? throw new InvalidDashboardLayout('"label" property cannot be empty');
+            $goal = $challengeConfig->float('goal') ?? throw new InvalidDashboardLayout('"goal" property must be a valid number');
 
-            if (!is_numeric($challengeConfig['goal'])) {
-                throw new InvalidDashboardLayout('"goal" property must be a valid number');
-            }
+            $typeValue = $challengeConfig->string('type') ?? '';
+            $type = ChallengeConsistencyType::tryFrom($typeValue) ?? throw new InvalidDashboardLayout(sprintf('"%s" is not a valid type', $typeValue));
 
-            if (!$type = ChallengeConsistencyType::tryFrom($challengeConfig['type'])) {
-                throw new InvalidDashboardLayout(sprintf('"%s" is not a valid type', $challengeConfig['type']));
-            }
+            $unit = in_array($type, ChallengeConsistencyType::simpleUnitRelated(), true)
+                ? ConsistencyChallenge::SIMPLE
+                : $challengeConfig->string('unit') ?? throw new InvalidDashboardLayout(sprintf('"unit" property is required for challenge type "%s"', $type->value));
 
-            if (in_array($type, ChallengeConsistencyType::simpleUnitRelated(), true)) {
-                // These challenge types have no unit, any configured unit is ignored.
-                $challengeConfig['unit'] = ConsistencyChallenge::SIMPLE;
-            } elseif (empty($challengeConfig['unit'])) {
-                throw new InvalidDashboardLayout(sprintf('"unit" property is required for challenge type "%s"', $type->value));
-            }
-
-            if (!is_array($challengeConfig['sportTypesToInclude'])) {
-                throw new InvalidDashboardLayout('"sportTypesToInclude" property must be an array');
-            }
+            $sportTypesToIncludeConfig = $challengeConfig->strings('sportTypesToInclude') ?? throw new InvalidDashboardLayout('"sportTypesToInclude" property must be an array');
 
             $sportTypesToInclude = SportTypes::empty();
-            foreach ($challengeConfig['sportTypesToInclude'] as $sportTypeToInclude) {
+            foreach ($sportTypesToIncludeConfig as $sportTypeToInclude) {
                 if (!$sportType = SportType::tryFrom($sportTypeToInclude)) {
                     throw new InvalidDashboardLayout(sprintf('"%s" is not a valid sport type', $sportTypeToInclude));
                 }
                 $sportTypesToInclude->add($sportType);
             }
 
-            if (in_array($type, ChallengeConsistencyType::lengthRelated(), true) && !in_array($challengeConfig['unit'], [
+            if (in_array($type, ChallengeConsistencyType::lengthRelated(), true) && !in_array($unit, [
                 ConsistencyChallenge::KILOMETER,
                 ConsistencyChallenge::METER,
                 ConsistencyChallenge::MILES,
                 ConsistencyChallenge::FOOT,
             ], true)) {
-                throw new InvalidDashboardLayout(sprintf('The unit "%s" is not valid for challenge type "%s"', $challengeConfig['unit'], $type->value));
+                throw new InvalidDashboardLayout(sprintf('The unit "%s" is not valid for challenge type "%s"', $unit, $type->value));
             }
 
-            if (ChallengeConsistencyType::MOVING_TIME === $type && !in_array($challengeConfig['unit'], [
+            if (ChallengeConsistencyType::MOVING_TIME === $type && !in_array($unit, [
                 ConsistencyChallenge::HOUR,
                 ConsistencyChallenge::MINUTE,
             ], true)) {
-                throw new InvalidDashboardLayout(sprintf('The unit "%s" is not valid for challenge type "%s"', $challengeConfig['unit'], $type->value));
+                throw new InvalidDashboardLayout(sprintf('The unit "%s" is not valid for challenge type "%s"', $unit, $type->value));
             }
 
             if ($sportTypesToInclude->isEmpty()) {
@@ -174,10 +157,10 @@ final class ConsistencyChallenges extends Collection
             }
 
             $consistencyChallenges[] = ConsistencyChallenge::create(
-                label: $challengeConfig['label'],
+                label: $label,
                 type: $type,
-                goal: (float) $challengeConfig['goal'],
-                unit: $challengeConfig['unit'],
+                goal: $goal,
+                unit: $unit,
                 sportTypesToInclude: $sportTypesToInclude
             );
         }

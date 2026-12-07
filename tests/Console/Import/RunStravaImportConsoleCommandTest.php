@@ -16,17 +16,15 @@ use App\Console\Import\RunStravaImportConsoleCommand;
 use App\Domain\Activity\ActivityRepository;
 use App\Domain\Activity\ActivityWithRawData;
 use App\Domain\Import\ImportMode;
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Domain\Strava\Strava;
 use App\Infrastructure\CQRS\Command\Bus\CommandBus;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 use App\Infrastructure\Serialization\Json;
 use App\Tests\Console\ConsoleCommandTestCase;
 use App\Tests\Domain\Activity\ActivityBuilder;
 use App\Tests\Infrastructure\CQRS\Command\Bus\SpyCommandBus;
 use App\Tests\Infrastructure\FileSystem\SuccessfulPermissionChecker;
 use App\Tests\Infrastructure\FileSystem\UnwritablePermissionChecker;
-use App\Tests\Infrastructure\Time\Clock\PausedClock;
 use App\Tests\Infrastructure\Time\ResourceUsage\FixedResourceUsage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
@@ -37,8 +35,6 @@ use Symfony\Component\Console\Tester\CommandTester;
 
 class RunStravaImportConsoleCommandTest extends ConsoleCommandTestCase
 {
-    private const string TODAY = '2025-12-04';
-
     private RunStravaImportConsoleCommand $command;
     private SpyCommandBus $commandBus;
 
@@ -115,11 +111,11 @@ class RunStravaImportConsoleCommandTest extends ConsoleCommandTestCase
         $this->assertStringContainsString('Cannot import files. IMPORT_MODE=files', $commandTester->getDisplay());
     }
 
-    public function testPostponesWhenLockIsAlreadyAcquired(): void
+    public function testPostponesWhenImportDataLockIsAlreadyAcquired(): void
     {
         $this->getConnection()->executeStatement(
-            'INSERT INTO KeyValue (`key`, `value`) VALUES (:key, :value)',
-            ['key' => 'lock.importData', 'value' => '{"lockAcquiredBy": "test", "heartbeat": 1764806400}']
+            'INSERT INTO LockKey (keyId, keyToken, keyExpiration) VALUES (:keyId, :keyToken, :keyExpiration)',
+            ['keyId' => 'importData', 'keyToken' => 'otherToken', 'keyExpiration' => 4102444800]
         );
 
         $command = $this->getCommandInApplication(RunStravaImportConsoleCommand::NAME);
@@ -219,11 +215,7 @@ class RunStravaImportConsoleCommandTest extends ConsoleCommandTestCase
             resourceUsage: new FixedResourceUsage(),
             strava: $this->getContainer()->get(Strava::class),
             logger: $logger ?? new NullLogger(),
-            mutex: new Mutex(
-                connection: $this->getConnection(),
-                clock: PausedClock::fromString(self::TODAY),
-                lockName: LockName::IMPORT_DATA,
-            ),
+            importDataLock: $this->getContainer()->get(ImportDataLock::class),
             appStatusChecker: $appStatusChecker ?? new AppStatusChecker(new SuccessfulPermissionChecker()),
             importMode: $importMode,
         );

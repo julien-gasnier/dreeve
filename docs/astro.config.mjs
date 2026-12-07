@@ -60,7 +60,8 @@ export default defineConfig({
 						},
 						{
 							label: 'Connectors',
-							description: 'automatically getting activities from Garmin, Polar, Wahoo, Hammerhead, Zepp, COROS, Apple Health, Google Health, MyWhoosh, iGPSPORT and Intervals.icu into Dreeve',							paths: ['connectors/**'],
+							description: 'automatically getting activities from watches, bike computers, health apps and training platforms into Dreeve',
+							paths: ['connectors/**'],
 						},
 						{
 							label: 'Integrations',
@@ -130,17 +131,18 @@ export default defineConfig({
 								{
 									label: 'Connectors',
 									items: [
-										{ slug: 'connectors/garmin-connect', label: 'Garmin Connect' },
-										{ slug: 'connectors/polar-flow-connector', label: 'Polar Flow Connector' },
-										{ slug: 'connectors/wahoo-connector', label: 'Wahoo Connector' },
-										{ slug: 'connectors/hammerhead-connector', label: 'Hammerhead Connector' },
-										{ slug: 'connectors/zepp-connector', label: 'Zepp Connector' },
-										{ slug: 'connectors/coros-connector', label: 'COROS Connector' },
-										{ slug: 'connectors/intervals-icu-connector', label: 'Intervals.icu Connector' },
+										{ slug: 'connectors/overview', label: 'Overview' },
+										{ slug: 'connectors/coros-connector', label: 'COROS' },
+										{ slug: 'connectors/garmin-connect', label: 'Garmin' },
+										{ slug: 'connectors/hammerhead-connector', label: 'Hammerhead' },
+										{ slug: 'connectors/intervals-icu-connector', label: 'Intervals.icu' },
+										{ slug: 'connectors/polar-flow-connector', label: 'Polar' },
+										{ slug: 'connectors/wahoo-connector', label: 'Wahoo' },
+										{ slug: 'connectors/zepp-connector', label: 'Zepp' },
 										{ slug: 'connectors/apple-health', label: 'Apple Health', badge: { text: 'Community', variant: 'note' } },
-										{ slug: 'connectors/google-health-sync', label: 'Google Health Sync', badge: { text: 'Community', variant: 'note' } },
-										{ slug: 'connectors/mywhoosh-sync', label: 'MyWhoosh Sync', badge: { text: 'Community', variant: 'note' } },
-										{ slug: 'connectors/igpsport-sync', label: 'iGPSPORT Sync', badge: { text: 'Community', variant: 'note' } },
+										{ slug: 'connectors/google-health-sync', label: 'Google Health', badge: { text: 'Community', variant: 'note' } },
+										{ slug: 'connectors/igpsport-sync', label: 'iGPSPORT', badge: { text: 'Community', variant: 'note' } },
+										{ slug: 'connectors/mywhoosh-sync', label: 'MyWhoosh', badge: { text: 'Community', variant: 'note' } },
 									],
 								},
 								{

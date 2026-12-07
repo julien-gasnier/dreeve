@@ -6,6 +6,7 @@ namespace App\Tests\Domain\Activity\Collection\AddActivityCollection;
 
 use App\Domain\Activity\Collection\AddActivityCollection\AddActivityCollection;
 use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
+use App\Infrastructure\Serialization\Input;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -19,7 +20,7 @@ class AddActivityCollectionTest extends TestCase
     {
         $this->expectExceptionObject(CouldNotDeserializeCommand::invalidPayload($expectedExceptionMessage));
 
-        AddActivityCollection::fromPayload($payload);
+        AddActivityCollection::fromPayload(Input::from($payload));
     }
 
     /**
@@ -29,17 +30,17 @@ class AddActivityCollectionTest extends TestCase
     {
         yield 'missing id' => [
             ['name' => 'Mallorca', 'type' => 'trip'],
-            'An "activityCollectionId" and "name" are required.',
+            'An "activityCollectionId" is required.',
         ];
 
         yield 'missing name' => [
             ['activityCollectionId' => 'activityCollection-1', 'type' => 'trip'],
-            'An "activityCollectionId" and "name" are required.',
+            'A "name" is required.',
         ];
 
         yield 'empty name' => [
             ['activityCollectionId' => 'activityCollection-1', 'name' => '   ', 'type' => 'trip'],
-            'The name cannot be empty.',
+            'A "name" is required.',
         ];
 
         yield 'missing type' => [

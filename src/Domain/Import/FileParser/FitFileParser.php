@@ -16,33 +16,31 @@ use App\Domain\Activity\WorkoutRpe;
 use App\Domain\Activity\WorldType;
 use App\Domain\Gear\Sensor\ConnectedSensor;
 use App\Domain\Gear\Sensor\ConnectedSensors;
-use App\Domain\Import\FileParser\Fit\FitDeviceType;
-use App\Domain\Import\FileParser\Fit\FitDrivetrainUsageExtractor;
+use App\Domain\Import\FileParser\Fit\FitDevice;
+use App\Domain\Import\FileParser\Fit\FitGearChanges;
 use App\Domain\Import\FileParser\Fit\FitManufacturer;
-use App\Domain\Import\FileParser\Fit\FitNikeSessionFix;
+use App\Domain\Import\FileParser\Fit\FitNikeSession;
 use App\Domain\Import\FileParser\Fit\FitProduct;
 use App\Domain\Import\FileParser\Fit\FitSportType;
 use App\Domain\Import\FileParser\Fit\FitStrapHeartRate;
+use App\Domain\Import\FileParser\Fit\FitTimestamp;
 use App\Domain\Import\SupportedFileExtension;
 use App\Domain\Media\MediaItemIds;
 use App\Infrastructure\Measurement\Length\Kilometer;
 use App\Infrastructure\Measurement\Length\Meter;
 use App\Infrastructure\Measurement\Velocity\MetersPerSecond;
 use App\Infrastructure\Process\ProcessFactory;
+use App\Infrastructure\Serialization\Input;
 use App\Infrastructure\Serialization\Json;
 use App\Infrastructure\ValueObject\Geography\Coordinate;
 use App\Infrastructure\ValueObject\Geography\GeoMath;
 use App\Infrastructure\ValueObject\Geography\Latitude;
 use App\Infrastructure\ValueObject\Geography\Longitude;
 use App\Infrastructure\ValueObject\String\ExternalReferenceId;
-use App\Infrastructure\ValueObject\Time\SerializableDateTime;
 use App\Infrastructure\ValueObject\Time\SerializableTimezone;
 
 final readonly class FitFileParser implements ActivityFileParser
 {
-    // Seconds between the Unix epoch and the FIT epoch (1989-12-31 00:00:00 UTC).
-    // FIT timestamps are stored as seconds since the FIT epoch.
-    private const int FIT_EPOCH_OFFSET = 631065600;
     private const float MAX_AVG_POWER_DEVIANCE = 0.1;
     // A multi-sport file groups its legs with transition sessions, they carry no sport of their own.
     private const int FIT_SPORT_TRANSITION = 3;
@@ -89,7 +87,7 @@ final readonly class FitFileParser implements ActivityFileParser
         /** @var array<string, mixed>|null $workout */
         $workout = null;
         $productName = null;
-        $manufacturerId = null;
+        $manufacturer = null;
         $productId = null;
 
         $hasMessages = false;
@@ -97,6 +95,7 @@ final readonly class FitFileParser implements ActivityFileParser
             $hasMessages = true;
             $message = Json::decode($line);
             $fields = $message['fields'] ?? [];
+            $input = Input::from($fields);
             switch ($message['name'] ?? null) {
                 case 'record':
                     $records[] = $fields;
@@ -120,13 +119,12 @@ final readonly class FitFileParser implements ActivityFileParser
                     $workout ??= $fields;
                     break;
                 case 'file_id':
-                    $manufacturerId ??= is_numeric($fields['manufacturer'] ?? null) ? (int) round((float) $fields['manufacturer']) : null;
-                    $productId ??= is_numeric($fields['product'] ?? null) ? (int) round((float) $fields['product']) : null;
+                    $manufacturerId = $input->roundedInt('manufacturer');
+                    $manufacturer ??= null !== $manufacturerId ? FitManufacturer::fromId($manufacturerId) : null;
+                    $productId ??= $input->roundedInt('product');
                     break;
             }
-            if (null === $productName && is_string($fields['product_name'] ?? null) && '' !== $fields['product_name']) {
-                $productName = $fields['product_name'];
-            }
+            $productName ??= $input->string('product_name');
         }
 
         if (!$hasMessages) {
@@ -134,10 +132,13 @@ final readonly class FitFileParser implements ActivityFileParser
         }
 
         $deviceName = match (true) {
-            null === $manufacturerId => $productName,
-            FitManufacturer::hasUnreliableProductName($manufacturerId) => FitManufacturer::name($manufacturerId),
-            null !== $productId && FitProduct::supports($manufacturerId) => FitProduct::name($manufacturerId, $productId) ?? $productName ?? FitManufacturer::name($manufacturerId),
-            default => $productName ?? FitManufacturer::name($manufacturerId),
+            !$manufacturer instanceof FitManufacturer => $productName,
+            $manufacturer->hasUnreliableProductName() => $manufacturer->getName(),
+            null !== $productId => FitProduct::create(
+                manufacturer: $manufacturer,
+                productId: $productId,
+            )->getName() ?? $productName ?? $manufacturer->getName(),
+            default => $productName ?? $manufacturer->getName(),
         };
 
         if ([] === $records && [] === $sessionMessages) {
@@ -146,7 +147,7 @@ final readonly class FitFileParser implements ActivityFileParser
 
         $sportsInFile = [];
         foreach ($sessionMessages as $sessionMessage) {
-            $sport = is_numeric($sessionMessage['sport'] ?? null) ? (int) round((float) $sessionMessage['sport']) : null;
+            $sport = Input::from($sessionMessage)->roundedInt('sport');
             if (null === $sport || self::FIT_SPORT_TRANSITION === $sport) {
                 continue;
             }
@@ -157,41 +158,44 @@ final readonly class FitFileParser implements ActivityFileParser
             throw new CouldNotParseActivityFile(message: sprintf('Multi-sport FIT file "%s" import not supported, each leg needs to be imported as a separate file', $file->getPath()->getFilename()), activityFile: $file);
         }
 
-        $session = FitNikeSessionFix::apply(
-            session: $sessionMessages[0] ?? [],
-            manufacturerId: $manufacturerId
-        );
+        $sessionFields = $sessionMessages[0] ?? [];
+        if (FitManufacturer::NIKE === $manufacturer?->getId()) {
+            $sessionFields = FitNikeSession::fromMessage($sessionFields)->toArray();
+        }
+        $session = Input::from($sessionFields);
 
-        $startTimestamp = (is_numeric($session['start_time'] ?? null) ? (int) round((float) $session['start_time']) : null)
-            ?? (is_numeric($records[0]['timestamp'] ?? null) ? (int) round((float) $records[0]['timestamp']) : null);
+        $startTimestamp = $session->roundedInt('start_time') ?? Input::from($records[0] ?? [])->roundedInt('timestamp');
         if (null === $startTimestamp) {
             throw new CouldNotParseActivityFile(message: sprintf('Could not determine start time in "%s"', $file->getPath()->getFilename()), activityFile: $file);
         }
 
-        $sportType = FitSportType::resolve(
-            sport: $session['sport'] ?? null,
-            subSport: $session['sub_sport'] ?? null,
-            sportProfileName: is_string($session['sport_profile_name'] ?? null) ? trim($session['sport_profile_name']) : null
-        );
+        $sport = $session->roundedInt('sport');
+        $subSport = $session->roundedInt('sub_sport');
+        $sportType = FitSportType::fromSession(
+            sport: $sport,
+            subSport: $subSport,
+            sportProfileName: $session->string('sport_profile_name'),
+        )->toSportType();
 
         if (!$sportType instanceof SportType) {
-            throw new CouldNotParseActivityFile(message: sprintf('Unsupported FIT sport %s (sub sport %s)', $session['sport'] ?? 'null', $session['sub_sport'] ?? 'null'), activityFile: $file);
+            throw new CouldNotParseActivityFile(message: sprintf('Unsupported FIT sport %s (sub sport %s)', $sport ?? 'null', $subSport ?? 'null'), activityFile: $file);
         }
 
         $streamMap = $this->buildStreams(
-            records: FitStrapHeartRate::mergeIntoRecords(
-                records: $this->mergeRecordsByTimestamp($records),
-                hrMessages: $hrMessages,
-            ),
+            records: FitStrapHeartRate::fromHrMessages($hrMessages)->mergeIntoRecords($this->mergeRecordsByTimestamp($records)),
             startTimestamp: $startTimestamp
         );
         $activityId = $this->activityIdFactory->random();
-        $work = is_numeric($session['total_work'] ?? null) ? (float) $session['total_work'] : null;
-        $startDateTime = SerializableDateTime::fromTimestamp(self::FIT_EPOCH_OFFSET + $startTimestamp)->toTimezone($this->timezone ?? SerializableTimezone::UTC());
-        $workout ??= [];
-        $workoutName = is_string($workout['wkt_name'] ?? null) ? trim($workout['wkt_name']) : '';
-        $workoutDescription = is_string($workout['wkt_description'] ?? null) ? trim($workout['wkt_description']) : '';
-        $activityName = '' !== $workoutName ? ActivityName::fromString($workoutName) : ActivityName::from($startDateTime, $sportType);
+        $work = $session->float('total_work');
+        $totalAscent = $session->float('total_ascent');
+        $totalDescent = $session->float('total_descent');
+        $averageHeartRate = $session->roundedInt('avg_heart_rate');
+        $maxHeartRate = $session->roundedInt('max_heart_rate');
+        $workoutRpe = $session->roundedInt('workout_rpe');
+        $startDateTime = FitTimestamp::fromSeconds($startTimestamp)->toSerializableDateTime($this->timezone ?? SerializableTimezone::UTC());
+        $workoutInput = Input::from($workout ?? []);
+        $workoutName = $workoutInput->string('wkt_name');
+        $activityName = null !== $workoutName ? ActivityName::fromString($workoutName) : ActivityName::from($startDateTime, $sportType);
 
         $activity = Activity::create(
             activityId: $activityId,
@@ -204,28 +208,28 @@ final readonly class FitFileParser implements ActivityFileParser
             importSource: ImportSource::FIT_FILE,
             externalReferenceId: ExternalReferenceId::fromString($file->getPath()->getFilename()),
             name: $activityName,
-            description: '' !== $workoutDescription ? $workoutDescription : null,
-            distance: Kilometer::from(round((is_numeric($session['total_distance'] ?? null) ? (float) $session['total_distance'] : 0.0) / 1000, 3)),
-            elevation: Meter::from(round(is_numeric($session['total_ascent'] ?? null) && (float) $session['total_ascent'] > 0 ? (float) $session['total_ascent'] : StreamMath::elevationGain($streamMap[StreamType::ALTITUDE->value]))),
-            descent: Meter::from(round(is_numeric($session['total_descent'] ?? null) && (float) $session['total_descent'] > 0 ? (float) $session['total_descent'] : StreamMath::descent($streamMap[StreamType::ALTITUDE->value]))),
+            description: $workoutInput->string('wkt_description'),
+            distance: Kilometer::from(round(($session->float('total_distance') ?? 0.0) / 1000, 3)),
+            elevation: Meter::from(round(null !== $totalAscent && $totalAscent > 0 ? $totalAscent : StreamMath::elevationGain($streamMap[StreamType::ALTITUDE->value]))),
+            descent: Meter::from(round(null !== $totalDescent && $totalDescent > 0 ? $totalDescent : StreamMath::descent($streamMap[StreamType::ALTITUDE->value]))),
             startingCoordinate: $this->resolveStartingCoordinate($session, $streamMap),
-            calories: is_numeric($session['total_calories'] ?? null) ? (int) round((float) $session['total_calories']) : null,
+            calories: $session->roundedInt('total_calories'),
             kilojoules: null !== $work ? (int) round($work / 1000) : null,
             averagePower: $this->resolveAveragePower(
                 session: $session,
                 wattsStream: $streamMap[StreamType::WATTS->value]
             ),
-            maxPower: is_numeric($session['max_power'] ?? null) ? (int) round((float) $session['max_power']) : Math::max($streamMap[StreamType::WATTS->value]),
+            maxPower: $session->roundedInt('max_power') ?? Math::max($streamMap[StreamType::WATTS->value]),
             averageSpeed: $this->resolveAverageSpeed(
                 session: $session,
                 velocityStream: $streamMap[StreamType::VELOCITY->value]
             )->toKmPerHour(),
-            maxSpeed: MetersPerSecond::fromOptional(is_numeric($session['enhanced_max_speed'] ?? $session['max_speed'] ?? null) ? (float) ($session['enhanced_max_speed'] ?? $session['max_speed'] ?? null) : Math::maxFloat($streamMap[StreamType::VELOCITY->value]))->toKmPerHour(),
-            averageHeartRate: is_numeric($session['avg_heart_rate'] ?? null) && (float) $session['avg_heart_rate'] > 0 ? (int) round((float) $session['avg_heart_rate']) : Math::average($streamMap[StreamType::HEART_RATE->value]),
-            maxHeartRate: is_numeric($session['max_heart_rate'] ?? null) && (float) $session['max_heart_rate'] > 0 ? (int) round((float) $session['max_heart_rate']) : Math::max($streamMap[StreamType::HEART_RATE->value]),
-            averageCadence: is_numeric($session['avg_cadence'] ?? null) ? (int) round((float) $session['avg_cadence']) : Math::average($streamMap[StreamType::CADENCE->value]),
+            maxSpeed: MetersPerSecond::fromOptional($session->float('enhanced_max_speed') ?? $session->float('max_speed') ?? Math::maxFloat($streamMap[StreamType::VELOCITY->value]))->toKmPerHour(),
+            averageHeartRate: null !== $averageHeartRate && $averageHeartRate > 0 ? $averageHeartRate : Math::average($streamMap[StreamType::HEART_RATE->value]),
+            maxHeartRate: null !== $maxHeartRate && $maxHeartRate > 0 ? $maxHeartRate : Math::max($streamMap[StreamType::HEART_RATE->value]),
+            averageCadence: $session->roundedInt('avg_cadence') ?? Math::average($streamMap[StreamType::CADENCE->value]),
             movingTimeInSeconds: (int) round($this->resolveMovingTime($session) ?? 0.0),
-            elapsedTimeInSeconds: is_numeric($session['total_elapsed_time'] ?? null) ? (int) round((float) $session['total_elapsed_time']) : 0,
+            elapsedTimeInSeconds: $session->roundedInt('total_elapsed_time') ?? 0,
             deviceName: $deviceName,
             connectedSensors: $this->resolveConnectedSensors($deviceInfoMessages),
             mediaItemIds: MediaItemIds::empty(),
@@ -236,17 +240,18 @@ final readonly class FitFileParser implements ActivityFileParser
             isCommute: false,
             isGroupActivity: false,
             workoutType: null,
-            workoutRpe: is_numeric($session['workout_rpe'] ?? null) ? WorkoutRpe::fromFitValue((int) $session['workout_rpe']) : null,
-            workoutFeel: is_numeric($session['workout_feel'] ?? null) ? (int) $session['workout_feel'] : null,
+            workoutRpe: null !== $workoutRpe ? WorkoutRpe::fromFitValue($workoutRpe) : null,
+            workoutFeel: $session->roundedInt('workout_feel'),
         );
 
         return ParsedActivityFile::create(
             activity: $activity,
             streams: $this->activityStreamsMapper->fromStreamMap($streamMap, $activityId),
             laps: $this->activityLapsMapper->map($this->buildParsedLaps($lapMessages), $activityId),
-            drivetrainUsages: FitDrivetrainUsageExtractor::extract(
+            drivetrainUsages: FitGearChanges::fromEventMessages(
                 eventMessages: $eventMessages,
                 startTimestamp: $startTimestamp,
+            )->toDrivetrainUsages(
                 timeStream: $streamMap[StreamType::TIME->value],
                 activityId: $activityId,
             ),
@@ -261,19 +266,20 @@ final readonly class FitFileParser implements ActivityFileParser
     private function buildParsedLaps(array $lapMessages): array
     {
         return array_map(
-            function (array $lap, int $index): ParsedActivityLap {
-                $averageHeartRate = $lap['avg_heart_rate'] ?? null;
+            function (array $fields, int $index): ParsedActivityLap {
+                $lap = Input::from($fields);
+                $averageHeartRate = $lap->roundedInt('avg_heart_rate');
 
                 return ParsedActivityLap::create(
                     lapNumber: $index + 1,
                     name: sprintf('Lap %d', $index + 1),
-                    elapsedTimeInSeconds: is_numeric($lap['total_elapsed_time'] ?? null) ? (int) round((float) $lap['total_elapsed_time']) : 0,
+                    elapsedTimeInSeconds: $lap->roundedInt('total_elapsed_time') ?? 0,
                     movingTimeInSeconds: (int) round($this->resolveMovingTime($lap) ?? 0.0),
-                    distance: Meter::from(is_numeric($lap['total_distance'] ?? null) ? (float) $lap['total_distance'] : 0.0),
+                    distance: Meter::from($lap->float('total_distance') ?? 0.0),
                     averageSpeed: MetersPerSecond::from($this->resolveLapAverageSpeed($lap)),
-                    maxSpeed: MetersPerSecond::from(is_numeric($lap['enhanced_max_speed'] ?? $lap['max_speed'] ?? null) ? (float) ($lap['enhanced_max_speed'] ?? $lap['max_speed'] ?? null) : 0.0),
-                    elevationDifference: Meter::from(is_numeric($lap['total_ascent'] ?? null) ? (float) $lap['total_ascent'] : 0.0),
-                    averageHeartRate: empty($averageHeartRate) ? null : (int) round((float) $averageHeartRate),
+                    maxSpeed: MetersPerSecond::from($lap->float('enhanced_max_speed') ?? $lap->float('max_speed') ?? 0.0),
+                    elevationDifference: Meter::from($lap->float('total_ascent') ?? 0.0),
+                    averageHeartRate: 0 !== $averageHeartRate ? $averageHeartRate : null,
                 );
             },
             $lapMessages,
@@ -281,23 +287,20 @@ final readonly class FitFileParser implements ActivityFileParser
         );
     }
 
-    /**
-     * @param array<string, mixed> $lap
-     */
-    private function resolveLapAverageSpeed(array $lap): float
+    private function resolveLapAverageSpeed(Input $lap): float
     {
         if (null !== $speed = $this->averageSpeedFromMovingTime($lap)) {
             return $speed;
         }
 
-        if (is_numeric($lap['enhanced_avg_speed'] ?? $lap['avg_speed'] ?? null)) {
-            return (float) ($lap['enhanced_avg_speed'] ?? $lap['avg_speed']);
+        if (null !== $averageSpeed = $lap->float('enhanced_avg_speed') ?? $lap->float('avg_speed')) {
+            return $averageSpeed;
         }
 
         // Laps without a speed summary (e.g. Huawei Health exports) still
         // carry distance and timer time; derive the average from those.
-        $totalDistance = is_numeric($lap['total_distance'] ?? null) ? (float) $lap['total_distance'] : null;
-        $totalTimerTime = is_numeric($lap['total_timer_time'] ?? null) ? (float) $lap['total_timer_time'] : null;
+        $totalDistance = $lap->float('total_distance');
+        $totalTimerTime = $lap->float('total_timer_time');
         if (null !== $totalDistance && null !== $totalTimerTime && $totalTimerTime > 0.0) {
             return $totalDistance / $totalTimerTime;
         }
@@ -315,32 +318,9 @@ final readonly class FitFileParser implements ActivityFileParser
         }
 
         return ConnectedSensors::fromSensors(...array_filter(array_map(
-            $this->toConnectedSensor(...),
+            static fn (array $fields): ?ConnectedSensor => FitDevice::fromFields($fields)->toConnectedSensor(),
             $this->mergeDeviceInfoByDeviceIndex($deviceInfoMessages),
         )));
-    }
-
-    /**
-     * @param array<string, mixed> $fields
-     */
-    private function toConnectedSensor(array $fields): ?ConnectedSensor
-    {
-        if (!($sensorType = FitDeviceType::resolveSensorType($fields)) instanceof \App\Domain\Gear\Sensor\SensorType) {
-            return null;
-        }
-        if (null === $manufacturer = $this->toInt($fields['manufacturer'] ?? null)) {
-            return null;
-        }
-
-        $product = $this->toInt($fields['product'] ?? null);
-
-        return ConnectedSensor::create(
-            $manufacturer,
-            $product,
-            $this->toInt($fields['serial_number'] ?? null),
-            (null !== $product ? FitProduct::name($manufacturer, $product) : null) ?? FitManufacturer::name($manufacturer),
-            $sensorType,
-        );
     }
 
     /**
@@ -353,7 +333,7 @@ final readonly class FitFileParser implements ActivityFileParser
         $merged = [];
 
         foreach ($deviceInfoMessages as $position => $fields) {
-            $deviceIndex = $this->toInt($fields['device_index'] ?? null);
+            $deviceIndex = Input::from($fields)->roundedInt('device_index');
             $key = null !== $deviceIndex ? 'index-'.$deviceIndex : 'unindexed-'.$position;
 
             foreach ($fields as $field => $value) {
@@ -365,11 +345,6 @@ final readonly class FitFileParser implements ActivityFileParser
         }
 
         return array_values($merged);
-    }
-
-    private function toInt(mixed $value): ?int
-    {
-        return is_numeric($value) ? (int) round((float) $value) : null;
     }
 
     /**
@@ -388,7 +363,7 @@ final readonly class FitFileParser implements ActivityFileParser
         $previousTimestamp = null;
 
         foreach ($records as $record) {
-            $timestamp = is_numeric($record['timestamp'] ?? null) ? (int) round((float) $record['timestamp']) : null;
+            $timestamp = Input::from($record)->roundedInt('timestamp');
             if ([] === $merged || null === $timestamp || $timestamp !== $previousTimestamp) {
                 $merged[] = $record;
                 $previousTimestamp = $timestamp;
@@ -425,23 +400,24 @@ final readonly class FitFileParser implements ActivityFileParser
             StreamType::TEMP->value => [],
         ];
 
-        foreach ($records as $record) {
-            $timestamp = is_numeric($record['timestamp'] ?? null) ? (int) round((float) $record['timestamp']) : null;
+        foreach ($records as $fields) {
+            $record = Input::from($fields);
+            $timestamp = $record->roundedInt('timestamp');
             $streams[StreamType::TIME->value][] = null !== $timestamp ? $timestamp - $startTimestamp : null;
-            $streams[StreamType::DISTANCE->value][] = is_numeric($record['distance'] ?? null) ? (float) $record['distance'] : null;
+            $streams[StreamType::DISTANCE->value][] = $record->float('distance');
 
-            $latitude = is_numeric($record['position_lat'] ?? null) ? (float) $record['position_lat'] : null;
-            $longitude = is_numeric($record['position_long'] ?? null) ? (float) $record['position_long'] : null;
+            $latitude = $record->float('position_lat');
+            $longitude = $record->float('position_long');
             $streams[StreamType::LAT_LNG->value][] = (null !== $latitude && null !== $longitude && (0.0 !== $latitude || 0.0 !== $longitude))
                 ? [GeoMath::semicirclesToDegrees($latitude), GeoMath::semicirclesToDegrees($longitude)]
                 : null;
 
-            $streams[StreamType::ALTITUDE->value][] = is_numeric($record['enhanced_altitude'] ?? $record['altitude'] ?? null) ? (float) ($record['enhanced_altitude'] ?? $record['altitude'] ?? null) : null;
-            $streams[StreamType::VELOCITY->value][] = is_numeric($record['enhanced_speed'] ?? $record['speed'] ?? null) ? (float) ($record['enhanced_speed'] ?? $record['speed'] ?? null) : null;
-            $streams[StreamType::HEART_RATE->value][] = is_numeric($record['heart_rate'] ?? null) ? (int) round((float) $record['heart_rate']) : null;
-            $streams[StreamType::CADENCE->value][] = is_numeric($record['cadence'] ?? null) ? (int) round((float) $record['cadence']) : null;
-            $streams[StreamType::WATTS->value][] = is_numeric($record['power'] ?? null) ? (int) round((float) $record['power']) : null;
-            $streams[StreamType::TEMP->value][] = is_numeric($record['temperature'] ?? null) ? (int) round((float) $record['temperature']) : null;
+            $streams[StreamType::ALTITUDE->value][] = $record->float('enhanced_altitude') ?? $record->float('altitude');
+            $streams[StreamType::VELOCITY->value][] = $record->float('enhanced_speed') ?? $record->float('speed');
+            $streams[StreamType::HEART_RATE->value][] = $record->roundedInt('heart_rate');
+            $streams[StreamType::CADENCE->value][] = $record->roundedInt('cadence');
+            $streams[StreamType::WATTS->value][] = $record->roundedInt('power');
+            $streams[StreamType::TEMP->value][] = $record->roundedInt('temperature');
         }
 
         return $streams;
@@ -452,21 +428,20 @@ final readonly class FitFileParser implements ActivityFileParser
      * summaries entirely; fall back to the FIT-spec definition of avg_speed
      * (total distance over timer time), then to the velocity stream.
      *
-     * @param array<string, mixed> $session
-     * @param list<mixed>          $velocityStream
+     * @param list<mixed> $velocityStream
      */
-    private function resolveAverageSpeed(array $session, array $velocityStream): MetersPerSecond
+    private function resolveAverageSpeed(Input $session, array $velocityStream): MetersPerSecond
     {
         if (null !== $speed = $this->averageSpeedFromMovingTime($session)) {
             return MetersPerSecond::from($speed);
         }
 
-        if (is_numeric($session['enhanced_avg_speed'] ?? $session['avg_speed'] ?? null)) {
-            return MetersPerSecond::from((float) ($session['enhanced_avg_speed'] ?? $session['avg_speed']));
+        if (null !== $averageSpeed = $session->float('enhanced_avg_speed') ?? $session->float('avg_speed')) {
+            return MetersPerSecond::from($averageSpeed);
         }
 
-        $totalDistance = is_numeric($session['total_distance'] ?? null) ? (float) $session['total_distance'] : null;
-        $totalTimerTime = is_numeric($session['total_timer_time'] ?? null) ? (float) $session['total_timer_time'] : null;
+        $totalDistance = $session->float('total_distance');
+        $totalTimerTime = $session->float('total_timer_time');
         if (null !== $totalDistance && null !== $totalTimerTime && $totalTimerTime > 0.0) {
             return MetersPerSecond::from($totalDistance / $totalTimerTime);
         }
@@ -475,12 +450,11 @@ final readonly class FitFileParser implements ActivityFileParser
     }
 
     /**
-     * @param array<string, mixed> $session
-     * @param list<mixed>          $wattsStream
+     * @param list<mixed> $wattsStream
      */
-    private function resolveAveragePower(array $session, array $wattsStream): ?int
+    private function resolveAveragePower(Input $session, array $wattsStream): ?int
     {
-        $sessionAverage = is_numeric($session['avg_power'] ?? null) ? (int) round((float) $session['avg_power']) : null;
+        $sessionAverage = $session->roundedInt('avg_power');
         $streamAverage = Math::average($wattsStream);
 
         if (null === $streamAverage || null === $sessionAverage) {
@@ -496,25 +470,15 @@ final readonly class FitFileParser implements ActivityFileParser
         return $sessionAverage;
     }
 
-    /**
-     * @param array<string, mixed> $message
-     */
-    private function resolveMovingTime(array $message): ?float
+    private function resolveMovingTime(Input $message): ?float
     {
-        if (is_numeric($message['total_moving_time'] ?? null)) {
-            return (float) $message['total_moving_time'];
-        }
-
-        return is_numeric($message['total_timer_time'] ?? null) ? (float) $message['total_timer_time'] : null;
+        return $message->float('total_moving_time') ?? $message->float('total_timer_time');
     }
 
-    /**
-     * @param array<string, mixed> $message
-     */
-    private function averageSpeedFromMovingTime(array $message): ?float
+    private function averageSpeedFromMovingTime(Input $message): ?float
     {
-        $totalDistance = is_numeric($message['total_distance'] ?? null) ? (float) $message['total_distance'] : null;
-        $totalMovingTime = is_numeric($message['total_moving_time'] ?? null) ? (float) $message['total_moving_time'] : null;
+        $totalDistance = $message->float('total_distance');
+        $totalMovingTime = $message->float('total_moving_time');
         if (null === $totalDistance || null === $totalMovingTime || $totalMovingTime <= 0.0) {
             return null;
         }
@@ -523,13 +487,12 @@ final readonly class FitFileParser implements ActivityFileParser
     }
 
     /**
-     * @param array<string, mixed>       $session
      * @param array<string, list<mixed>> $streams
      */
-    private function resolveStartingCoordinate(array $session, array $streams): ?Coordinate
+    private function resolveStartingCoordinate(Input $session, array $streams): ?Coordinate
     {
-        $latitude = is_numeric($session['start_position_lat'] ?? null) ? (float) $session['start_position_lat'] : null;
-        $longitude = is_numeric($session['start_position_long'] ?? null) ? (float) $session['start_position_long'] : null;
+        $latitude = $session->float('start_position_lat');
+        $longitude = $session->float('start_position_long');
         // Indoor/virtual activities (e.g. Zwift) leave the session start position
         // at 0/0 ("null island"); fall through to the first GPS record instead.
         if (null !== $latitude && null !== $longitude && (0.0 !== $latitude || 0.0 !== $longitude)) {

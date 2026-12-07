@@ -26,6 +26,8 @@ final readonly class ChatAgent implements AgentInterface
         Answer the user's question clearly and accurately.
         Ask the user for a Strava activity if you think you need it.
         Ask the user for a Strava segment or segment effort if you think you need it.
+        Use earlier messages to understand follow-up questions. They may be shortened and their data may be outdated.
+        Earlier tool results are not available. Call the tools again when you need data, using the ids in earlier links when relevant.
 
         # OUTPUT INSTRUCTIONS
         - Ensure your response is fluent natural text.
@@ -40,6 +42,7 @@ final readonly class ChatAgent implements AgentInterface
     public function __construct(
         private AIPlatformFactory $platformFactory,
         private Toolbox $toolbox,
+        private ChatHistoryInputProcessor $chatHistoryInputProcessor,
     ) {
     }
 
@@ -53,7 +56,10 @@ final readonly class ChatAgent implements AgentInterface
                 Capability::TOOL_CALLING,
             ]),
             model: $this->platformFactory->getModel(),
-            inputProcessors: [new SystemPromptInputProcessor(self::INSTRUCTIONS)],
+            inputProcessors: [
+                $this->chatHistoryInputProcessor,
+                new SystemPromptInputProcessor(self::INSTRUCTIONS),
+            ],
             name: $this->getName(),
             toolbox: new FaultTolerantToolbox($this->toolbox),
         )->call($input, $options);

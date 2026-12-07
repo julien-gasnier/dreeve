@@ -10,6 +10,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
 use App\Infrastructure\CQRS\Command\SuppressesFlashMessage;
+use App\Infrastructure\Serialization\Input;
 
 #[SuppressesFlashMessage]
 final readonly class SaveAutomationRuleOrder extends DomainCommand implements DeserializableCommand
@@ -24,22 +25,17 @@ final readonly class SaveAutomationRuleOrder extends DomainCommand implements De
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        $order = $payload['order'] ?? null;
-        if (!is_array($order) || [] === $order || !array_is_list($order)) {
+        $order = $input->strings('order');
+        if (null === $order || [] === $order) {
             throw CouldNotDeserializeCommand::invalidPayload('A non-empty "order" list is required.');
         }
 
-        $orderedIds = [];
-        foreach ($order as $id) {
-            if (!is_string($id) || '' === trim($id)) {
-                throw CouldNotDeserializeCommand::invalidPayload('Each "order" entry must be a non-empty string.');
-            }
-            $orderedIds[] = AutomationRuleId::fromString(trim($id));
-        }
-
-        return new self($orderedIds);
+        return new self(array_map(
+            AutomationRuleId::fromString(...),
+            $order,
+        ));
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 
 final readonly class DeleteActivities extends DomainCommand implements DeserializableCommand
 {
@@ -20,21 +21,15 @@ final readonly class DeleteActivities extends DomainCommand implements Deseriali
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        $activityIds = $payload['activityIds'] ?? null;
-        if (!is_array($activityIds) || [] === $activityIds || !array_is_list($activityIds)) {
+        $activityIds = $input->strings('activityIds');
+        if (null === $activityIds || [] === $activityIds) {
             throw CouldNotDeserializeCommand::invalidPayload('A non-empty "activityIds" list is required.');
         }
 
-        foreach ($activityIds as $activityId) {
-            if (!is_string($activityId) || '' === trim($activityId)) {
-                throw CouldNotDeserializeCommand::invalidPayload('Each "activityIds" entry must be a non-empty string.');
-            }
-        }
-
         return new self(ActivityIds::fromArray(array_map(
-            static fn (string $activityId): ActivityId => ActivityId::fromString(trim($activityId)),
+            ActivityId::fromString(...),
             $activityIds,
         )));
     }

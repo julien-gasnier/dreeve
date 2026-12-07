@@ -10,6 +10,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 
 final readonly class DismissTripSuggestion extends DomainCommand implements DeserializableCommand
 {
@@ -20,10 +21,10 @@ final readonly class DismissTripSuggestion extends DomainCommand implements Dese
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        $activityIds = $payload['activityIds'] ?? null;
-        if (!is_array($activityIds) || [] === $activityIds) {
+        $activityIds = $input->strings('activityIds');
+        if (null === $activityIds || [] === $activityIds) {
             throw CouldNotDeserializeCommand::invalidPayload('The "activityIds" must be a non-empty list.');
         }
 
@@ -31,7 +32,7 @@ final readonly class DismissTripSuggestion extends DomainCommand implements Dese
             return new self(
                 activityIds: ActivityIds::fromArray(array_map(
                     ActivityId::fromString(...),
-                    array_values($activityIds),
+                    $activityIds,
                 )),
             );
         } catch (\InvalidArgumentException) {

@@ -6,8 +6,7 @@ namespace App\Domain\Gear\UpdateGear;
 
 use App\Domain\Gear\GearId;
 use App\Domain\Gear\GearStatus;
-use App\Domain\Gear\ProvideNotesFromPayload;
-use App\Domain\Gear\ProvidePurchasePriceFromPayload;
+use App\Domain\Gear\ProvideGearPayload;
 use App\Domain\Media\DropZone\ProvideMediaItemsFromDropZonePayload;
 use App\Domain\Media\DropZone\RemovedMediaItem;
 use App\Domain\Media\NewMediaItem;
@@ -15,12 +14,12 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 use Money\Money;
 
 final readonly class UpdateGear extends DomainCommand implements DeserializableCommand
 {
-    use ProvideNotesFromPayload;
-    use ProvidePurchasePriceFromPayload;
+    use ProvideGearPayload;
     use ProvideMediaItemsFromDropZonePayload;
     use ProvidesCommandName;
 
@@ -35,34 +34,24 @@ final readonly class UpdateGear extends DomainCommand implements DeserializableC
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        if (!isset($payload['gearId'], $payload['name'])
-            || !is_string($payload['gearId'])
-            || !is_string($payload['name'])) {
-            throw CouldNotDeserializeCommand::invalidPayload('A "gearId" and "name" are required.');
-        }
-
-        $name = trim($payload['name']);
-        if ('' === $name) {
-            throw CouldNotDeserializeCommand::invalidPayload('The name cannot be empty.');
-        }
-
-        $status = $payload['status'] ?? GearStatus::ACTIVE->value;
-        if (!is_string($status) || !$gearStatus = GearStatus::tryFrom($status)) {
-            throw CouldNotDeserializeCommand::invalidPayload('The status is invalid.');
-        }
-
-        [$newMediaItems, $removedMediaItems] = self::parseMediaItems($payload, 'mediaItem');
+        [$newMediaItems, $removedMediaItems] = self::parseMediaItems(
+            input: $input,
+            payloadKey: 'mediaItem',
+        );
+        $gearId = GearId::fromString($input->string('gearId') ?? throw CouldNotDeserializeCommand::invalidPayload('A "gearId" is required.'));
+        $name = $input->string('name') ?? throw CouldNotDeserializeCommand::invalidPayload('A "name" is required.');
+        $status = GearStatus::tryFrom($input->string('status') ?? GearStatus::ACTIVE->value) ?? throw CouldNotDeserializeCommand::invalidPayload('The status is invalid.');
 
         return new self(
-            gearId: GearId::fromString($payload['gearId']),
+            gearId: $gearId,
             name: $name,
-            isRetired: GearStatus::RETIRED === $gearStatus,
-            purchasePrice: self::parsePurchasePrice($payload),
+            isRetired: GearStatus::RETIRED === $status,
+            purchasePrice: self::parsePurchasePrice($input),
             newMediaItem: $newMediaItems[0] ?? null,
             removedMediaItem: $removedMediaItems[0] ?? null,
-            notes: self::parseNotes($payload),
+            notes: self::parseNotes($input),
         );
     }
 

@@ -12,16 +12,14 @@ use App\Domain\Automation\Backfill\AutomationRulesBackfillQueue;
 use App\Domain\Automation\Backfill\AutomationRulesBackfillRequest;
 use App\Domain\Automation\Backfill\RunAutomationRulesBackfill\RunAutomationRulesBackfill;
 use App\Domain\Import\ImportMode;
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Infrastructure\CQRS\Command\Bus\CommandBus;
 use App\Infrastructure\FileSystem\PermissionChecker;
 use App\Infrastructure\KeyValue\KeyValueStore;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 use App\Tests\Console\ConsoleCommandTestCase;
 use App\Tests\Infrastructure\CQRS\Command\Bus\SpyCommandBus;
 use App\Tests\Infrastructure\FileSystem\SuccessfulPermissionChecker;
 use App\Tests\Infrastructure\FileSystem\UnwritablePermissionChecker;
-use App\Tests\Infrastructure\Time\Clock\PausedClock;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Console\Application;
@@ -30,8 +28,6 @@ use Symfony\Component\Console\Tester\CommandTester;
 
 class RunAutomationRulesBackfillConsoleCommandTest extends ConsoleCommandTestCase
 {
-    private const string TODAY = '2025-12-04';
-
     private RunAutomationRulesBackfillConsoleCommand $command;
     private SpyCommandBus $commandBus;
     private KeyValueStore $keyValueStore;
@@ -80,7 +76,7 @@ class RunAutomationRulesBackfillConsoleCommandTest extends ConsoleCommandTestCas
         $this->assertStringContainsString('Automation rules are only available in file import mode', $commandTester->getDisplay());
     }
 
-    public function testPostponesWhenLockIsAlreadyAcquired(): void
+    public function testPostponesWhenImportDataLockIsAlreadyAcquired(): void
     {
         $queue = new AutomationRulesBackfillQueue($this->keyValueStore);
         $queue->queue(AutomationRulesBackfillRequest::fromState(
@@ -88,8 +84,8 @@ class RunAutomationRulesBackfillConsoleCommandTest extends ConsoleCommandTestCas
             ActivityIds::fromArray([ActivityId::fromUnprefixed('a')]),
         ));
         $this->getConnection()->executeStatement(
-            'INSERT INTO KeyValue (`key`, `value`) VALUES (:key, :value)',
-            ['key' => 'lock.importData', 'value' => '{"lockAcquiredBy": "test", "heartbeat": 1764806400}']
+            'INSERT INTO LockKey (keyId, keyToken, keyExpiration) VALUES (:keyId, :keyToken, :keyExpiration)',
+            ['keyId' => 'importData', 'keyToken' => 'otherToken', 'keyExpiration' => 4102444800]
         );
 
         $command = $this->getCommandInApplication(RunAutomationRulesBackfillConsoleCommand::NAME);
@@ -129,10 +125,10 @@ class RunAutomationRulesBackfillConsoleCommandTest extends ConsoleCommandTestCas
         $this->assertEmpty($commandBus->getDispatchedCommands());
 
         $row = $this->getConnection()->fetchOne(
-            'SELECT `value` FROM KeyValue WHERE `key` = :key',
-            ['key' => 'lock.importData']
+            'SELECT keyToken FROM LockKey WHERE keyId = :keyId',
+            ['keyId' => 'importData']
         );
-        $this->assertFalse($row, 'Expected the mutex lock to be released');
+        $this->assertFalse($row, 'Expected the import data lock to be released');
     }
 
     public function testLogsReleasesLockAndRethrowsWhenTheBackfillFails(): void
@@ -164,10 +160,10 @@ class RunAutomationRulesBackfillConsoleCommandTest extends ConsoleCommandTestCas
 
         $this->assertSame('OH NO ERROR', $thrown?->getMessage());
         $row = $this->getConnection()->fetchOne(
-            'SELECT `value` FROM KeyValue WHERE `key` = :key',
-            ['key' => 'lock.importData']
+            'SELECT keyToken FROM LockKey WHERE keyId = :keyId',
+            ['keyId' => 'importData']
         );
-        $this->assertFalse($row, 'Expected the mutex lock to be released');
+        $this->assertFalse($row, 'Expected the import data lock to be released');
     }
 
     #[\Override]
@@ -189,11 +185,7 @@ class RunAutomationRulesBackfillConsoleCommandTest extends ConsoleCommandTestCas
             commandBus: $commandBus,
             appStatusChecker: new AppStatusChecker($permissionChecker),
             backfillQueue: new AutomationRulesBackfillQueue($this->getContainer()->get(KeyValueStore::class)),
-            mutex: new Mutex(
-                connection: $this->getConnection(),
-                clock: PausedClock::fromString(self::TODAY),
-                lockName: LockName::IMPORT_DATA,
-            ),
+            importDataLock: $this->getContainer()->get(ImportDataLock::class),
             logger: $logger,
             importMode: $importMode,
         );

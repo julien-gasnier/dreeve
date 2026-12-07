@@ -5,20 +5,19 @@ declare(strict_types=1);
 namespace App\Domain\Gear\AddGear;
 
 use App\Domain\Gear\GearStatus;
-use App\Domain\Gear\ProvideNotesFromPayload;
-use App\Domain\Gear\ProvidePurchasePriceFromPayload;
+use App\Domain\Gear\ProvideGearPayload;
 use App\Domain\Media\DropZone\ProvideMediaItemsFromDropZonePayload;
 use App\Domain\Media\NewMediaItem;
 use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 use Money\Money;
 
 final readonly class AddGear extends DomainCommand implements DeserializableCommand
 {
-    use ProvideNotesFromPayload;
-    use ProvidePurchasePriceFromPayload;
+    use ProvideGearPayload;
     use ProvideMediaItemsFromDropZonePayload;
     use ProvidesCommandName;
 
@@ -31,30 +30,21 @@ final readonly class AddGear extends DomainCommand implements DeserializableComm
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        if (!isset($payload['name']) || !is_string($payload['name'])) {
-            throw CouldNotDeserializeCommand::invalidPayload('A "name" is required.');
-        }
-
-        $name = trim($payload['name']);
-        if ('' === $name) {
-            throw CouldNotDeserializeCommand::invalidPayload('The name cannot be empty.');
-        }
-
-        $status = $payload['status'] ?? GearStatus::ACTIVE->value;
-        if (!is_string($status) || !$gearStatus = GearStatus::tryFrom($status)) {
-            throw CouldNotDeserializeCommand::invalidPayload('The status is invalid.');
-        }
-
-        [$newMediaItems] = self::parseMediaItems($payload, 'mediaItem');
+        [$newMediaItems] = self::parseMediaItems(
+            input: $input,
+            payloadKey: 'mediaItem',
+        );
+        $name = $input->string('name') ?? throw CouldNotDeserializeCommand::invalidPayload('A "name" is required.');
+        $status = GearStatus::tryFrom($input->string('status') ?? GearStatus::ACTIVE->value) ?? throw CouldNotDeserializeCommand::invalidPayload('The status is invalid.');
 
         return new self(
             name: $name,
-            isRetired: GearStatus::RETIRED === $gearStatus,
-            purchasePrice: self::parsePurchasePrice($payload),
+            isRetired: GearStatus::RETIRED === $status,
+            purchasePrice: self::parsePurchasePrice($input),
             newMediaItem: $newMediaItems[0] ?? null,
-            notes: self::parseNotes($payload),
+            notes: self::parseNotes($input),
         );
     }
 

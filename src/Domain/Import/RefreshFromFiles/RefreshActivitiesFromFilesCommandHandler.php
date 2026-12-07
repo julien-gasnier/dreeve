@@ -6,22 +6,19 @@ namespace App\Domain\Import\RefreshFromFiles;
 
 use App\Domain\Activity\ActivityRepository;
 use App\Domain\Activity\ActivityWithRawData;
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Domain\Import\StoredActivityFiles;
 use App\Infrastructure\CQRS\Command\Command;
 use App\Infrastructure\CQRS\Command\CommandHandler;
-use App\Infrastructure\DependencyInjection\Mutex\WithMutex;
 use App\Infrastructure\Exception\EntityNotFound;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 
-#[WithMutex(lockName: LockName::IMPORT_DATA)]
 final readonly class RefreshActivitiesFromFilesCommandHandler implements CommandHandler
 {
     public function __construct(
         private StoredActivityFiles $storedActivityFiles,
         private ActivityRepository $activityRepository,
         private ActivityFieldsToRefresh $activityFieldsToRefresh,
-        private Mutex $mutex,
+        private ImportDataLock $importDataLock,
     ) {
     }
 
@@ -38,7 +35,7 @@ final readonly class RefreshActivitiesFromFilesCommandHandler implements Command
         foreach ($this->storedActivityFiles->parse(static function (string $failure) use ($output): void {
             $output->writeln(sprintf('  => <error>Could not refresh %s</error>', $failure));
         }) as $activityId => $parsedActivityFile) {
-            $this->mutex->heartbeat();
+            $this->importDataLock->heartbeat();
 
             try {
                 $activityWithRawData = $this->activityRepository->findWithRawData($activityId);

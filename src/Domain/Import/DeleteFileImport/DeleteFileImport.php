@@ -9,6 +9,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 
 final readonly class DeleteFileImport extends DomainCommand implements DeserializableCommand
 {
@@ -19,14 +20,10 @@ final readonly class DeleteFileImport extends DomainCommand implements Deseriali
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        if (!isset($payload['fileImportId']) || !is_string($payload['fileImportId'])) {
-            throw CouldNotDeserializeCommand::invalidPayload('A "fileImportId" is required.');
-        }
-
         return new self(
-            fileImportId: FileImportId::fromString($payload['fileImportId']),
+            fileImportId: FileImportId::fromString($input->string('fileImportId') ?? throw CouldNotDeserializeCommand::invalidPayload('A "fileImportId" is required.')),
         );
     }
 

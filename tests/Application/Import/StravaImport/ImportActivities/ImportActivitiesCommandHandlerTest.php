@@ -4,6 +4,13 @@ namespace App\Tests\Application\Import\StravaImport\ImportActivities;
 
 use App\Application\Import\ImportedActivities;
 use App\Application\Import\StravaImport\ImportActivities\ImportActivities;
+use App\Application\Import\StravaImport\ImportActivities\ImportActivitiesCommandHandler;
+use App\Application\Import\StravaImport\ImportActivities\Pipeline\ActivityImportStep;
+use App\Application\Import\StravaImport\ImportActivities\Pipeline\AnalyzeRouteGeography;
+use App\Application\Import\StravaImport\ImportActivities\Pipeline\DetermineActivityWeather;
+use App\Application\Import\StravaImport\ImportActivities\Pipeline\DownloadActivityImages;
+use App\Application\Import\StravaImport\ImportActivities\Pipeline\FetchActivityStreams;
+use App\Application\Import\StravaImport\ImportActivities\Pipeline\InitializeActivity;
 use App\Domain\Activity\Activity;
 use App\Domain\Activity\ActivityId;
 use App\Domain\Activity\ActivityIdRepository;
@@ -22,6 +29,7 @@ use App\Domain\Activity\Stream\ActivityStreamRepository;
 use App\Domain\Gear\GearId;
 use App\Domain\Gear\GearRepository;
 use App\Domain\Gear\GearType;
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Domain\Segment\SegmentEffort\SegmentEffortId;
 use App\Domain\Segment\SegmentEffort\SegmentEffortRepository;
 use App\Domain\Segment\SegmentId;
@@ -108,10 +116,9 @@ class ImportActivitiesCommandHandlerTest extends ContainerTestCase
         );
         $this->assertFileSystemWrites($this->getContainer()->get('file.storage'));
 
-        $this->assertSame(
-            [['key' => 'lock.importData', 'value' => '{"heartbeat":1697559304,"lockAcquiredBy":"test"}']],
-            $this->getConnection()->executeQuery('SELECT `key`, `value` FROM KeyValue')->fetchAllAssociative()
-        );
+        $locks = $this->getConnection()->executeQuery('SELECT keyId, keyExpiration FROM LockKey')->fetchAllKeyValue();
+        $this->assertSame(['importData'], array_keys($locks));
+        $this->assertGreaterThan(1, $locks['importData']);
         $this->assertSame(
             [
                 ['activityId' => 'activity-2', 'streamType' => 'watts'],
@@ -344,10 +351,9 @@ class ImportActivitiesCommandHandlerTest extends ContainerTestCase
 
         $this->assertMatchesTextSnapshot($output);
 
-        $this->assertSame(
-            [['key' => 'lock.importData', 'value' => '{"heartbeat":1697559304,"lockAcquiredBy":"test"}']],
-            $this->getConnection()->executeQuery('SELECT `key`, `value` FROM KeyValue')->fetchAllAssociative()
-        );
+        $locks = $this->getConnection()->executeQuery('SELECT keyId, keyExpiration FROM LockKey')->fetchAllKeyValue();
+        $this->assertSame(['importData'], array_keys($locks));
+        $this->assertGreaterThan(1, $locks['importData']);
     }
 
     public function testHandleWithTooManyActivitiesToProcessInOneImport(): void
@@ -367,10 +373,9 @@ class ImportActivitiesCommandHandlerTest extends ContainerTestCase
 
         $this->assertMatchesTextSnapshot($output);
 
-        $this->assertSame(
-            [['key' => 'lock.importData', 'value' => '{"heartbeat":1697559304,"lockAcquiredBy":"test"}']],
-            $this->getConnection()->executeQuery('SELECT `key`, `value` FROM KeyValue')->fetchAllAssociative()
-        );
+        $locks = $this->getConnection()->executeQuery('SELECT keyId, keyExpiration FROM LockKey')->fetchAllKeyValue();
+        $this->assertSame(['importData'], array_keys($locks));
+        $this->assertGreaterThan(1, $locks['importData']);
 
         $this->assertEquals(
             2,
@@ -485,15 +490,32 @@ class ImportActivitiesCommandHandlerTest extends ContainerTestCase
         );
     }
 
+    public function testStepsAreRegisteredInOrder(): void
+    {
+        /** @var iterable<ActivityImportStep> $steps */
+        $steps = new \ReflectionProperty(ImportActivitiesCommandHandler::class, 'steps')->getValue($this->getContainer()->get(ImportActivitiesCommandHandler::class));
+
+        $stepClasses = [];
+        foreach ($steps as $step) {
+            $stepClasses[] = $step::class;
+        }
+
+        $this->assertSame([
+            InitializeActivity::class,
+            FetchActivityStreams::class,
+            AnalyzeRouteGeography::class,
+            DetermineActivityWeather::class,
+            DownloadActivityImages::class,
+        ], $stepClasses);
+    }
+
     #[\Override]
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->getConnection()->executeStatement(
-            'INSERT INTO KeyValue (`key`, `value`) VALUES (:key, :value)',
-            ['key' => 'lock.importData', 'value' => '{"lockAcquiredBy": "test"}']
-        );
+        $this->getContainer()->get(ImportDataLock::class)->acquire();
+        $this->getConnection()->executeStatement('UPDATE LockKey SET keyExpiration = 1');
 
         $this->commandBus = $this->getContainer()->get(CommandBus::class);
         $this->strava = $this->getContainer()->get(Strava::class);

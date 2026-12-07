@@ -9,13 +9,11 @@ use App\Application\AppStatusChecker;
 use App\Domain\Automation\Backfill\AutomationRulesBackfillQueue;
 use App\Domain\Automation\Backfill\RunAutomationRulesBackfill\RunAutomationRulesBackfill;
 use App\Domain\Import\ImportMode;
+use App\Domain\Import\Lock\ImportDataLock;
+use App\Domain\Import\Lock\ImportDataLockIsAlreadyAcquired;
 use App\Infrastructure\CQRS\Command\Bus\CommandBus;
-use App\Infrastructure\DependencyInjection\Mutex\WithMutex;
 use App\Infrastructure\Doctrine\Migrations\RequiresUpToDateDatabaseSchema;
 use App\Infrastructure\Logging\LoggableConsoleOutput;
-use App\Infrastructure\Mutex\LockIsAlreadyAcquired;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 use Monolog\Attribute\WithMonologChannel;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -25,7 +23,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[WithMonologChannel('daemon')]
-#[WithMutex(lockName: LockName::IMPORT_DATA)]
 #[RequiresUpToDateDatabaseSchema]
 #[AsCommand(name: RunAutomationRulesBackfillConsoleCommand::NAME, description: 'Apply automation rules to existing activities', aliases: ['app:cron:run-automation-rules-backfill'])]
 final class RunAutomationRulesBackfillConsoleCommand extends Command
@@ -36,7 +33,7 @@ final class RunAutomationRulesBackfillConsoleCommand extends Command
         private readonly CommandBus $commandBus,
         private readonly AppStatusChecker $appStatusChecker,
         private readonly AutomationRulesBackfillQueue $backfillQueue,
-        private readonly Mutex $mutex,
+        private readonly ImportDataLock $importDataLock,
         private readonly LoggerInterface $logger,
         private readonly ImportMode $importMode,
     ) {
@@ -60,8 +57,8 @@ final class RunAutomationRulesBackfillConsoleCommand extends Command
         }
 
         try {
-            $this->mutex->acquireLock('runAutomationRulesBackfill');
-        } catch (LockIsAlreadyAcquired) {
+            $this->importDataLock->acquire();
+        } catch (ImportDataLockIsAlreadyAcquired) {
             $output->writeln('<comment>Postponing backfill, another process is importing data.</comment>');
 
             return Command::SUCCESS;
@@ -72,17 +69,17 @@ final class RunAutomationRulesBackfillConsoleCommand extends Command
 
             $this->commandBus->dispatch(new RunAutomationRulesBackfill($output));
         } catch (AppIsNotReady $e) {
-            $this->mutex->releaseLock();
+            $this->importDataLock->release();
             $output->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 
             return Command::SUCCESS;
         } catch (\Throwable $e) {
             $this->logger->error($e->getMessage());
-            $this->mutex->releaseLock();
+            $this->importDataLock->release();
             throw $e;
         }
 
-        $this->mutex->releaseLock();
+        $this->importDataLock->release();
 
         return Command::SUCCESS;
     }

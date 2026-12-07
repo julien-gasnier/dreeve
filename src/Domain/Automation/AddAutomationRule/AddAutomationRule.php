@@ -7,9 +7,11 @@ namespace App\Domain\Automation\AddAutomationRule;
 use App\Domain\Automation\Action\ActionType;
 use App\Domain\Automation\Condition\ConditionType;
 use App\Domain\Automation\ProvideAutomationRulePayload;
+use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 
 final readonly class AddAutomationRule extends DomainCommand implements DeserializableCommand
 {
@@ -29,14 +31,24 @@ final readonly class AddAutomationRule extends DomainCommand implements Deserial
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
         return new self(
-            label: self::parseLabel($payload),
-            isEnabled: self::parseIsEnabled($payload),
-            stopProcessing: self::parseStopProcessing($payload),
-            conditions: self::parseConditions($payload),
-            actions: self::parseActions($payload),
+            label: $input->string('label') ?? throw CouldNotDeserializeCommand::invalidPayload('A non-empty "label" is required.'),
+            isEnabled: $input->bool('enabled') ?? true,
+            stopProcessing: $input->bool('stopProcessing') ?? true,
+            conditions: self::parseComponents(
+                input: $input,
+                key: 'conditions',
+                enum: ConditionType::class,
+                label: 'condition',
+            ),
+            actions: self::parseComponents(
+                input: $input,
+                key: 'actions',
+                enum: ActionType::class,
+                label: 'action',
+            ),
         );
     }
 

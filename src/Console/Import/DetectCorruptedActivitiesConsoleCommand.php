@@ -11,18 +11,16 @@ use App\Domain\Activity\ActivitySummaryRepository;
 use App\Domain\Activity\Stream\ActivityStreamRepository;
 use App\Domain\Activity\Stream\CombinedStream\CombinedActivityStreamRepository;
 use App\Domain\Activity\Stream\Metric\ActivityStreamMetricRepository;
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Domain\Settings\SettingsRepository;
 use App\Domain\Strava\Webhook\WebhookAspectType;
 use App\Domain\Strava\Webhook\WebhookEvent;
 use App\Domain\Strava\Webhook\WebhookEventRepository;
 use App\Infrastructure\Console\ProvideConsoleIntro;
 use App\Infrastructure\CQRS\Command\Bus\CommandBus;
-use App\Infrastructure\DependencyInjection\Mutex\WithMutex;
 use App\Infrastructure\Doctrine\Migrations\RequiresUpToDateDatabaseSchema;
 use App\Infrastructure\Exception\CorruptedData;
 use App\Infrastructure\Exception\EntityNotFound;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\ProgressIndicator;
@@ -30,7 +28,6 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
-#[WithMutex(lockName: LockName::IMPORT_DATA)]
 #[RequiresUpToDateDatabaseSchema]
 #[AsCommand(name: 'app:import:detect-corrupted-activities', description: 'Checks for corrupted activities and deletes them', aliases: ['app:data:detect-corrupted-activities'])]
 class DetectCorruptedActivitiesConsoleCommand extends Command
@@ -47,7 +44,7 @@ class DetectCorruptedActivitiesConsoleCommand extends Command
         private readonly WebhookEventRepository $webhookEventRepository,
         private readonly CommandBus $commandBus,
         private readonly SettingsRepository $settingsRepository,
-        private readonly Mutex $mutex,
+        private readonly ImportDataLock $importDataLock,
     ) {
         parent::__construct();
     }
@@ -55,7 +52,7 @@ class DetectCorruptedActivitiesConsoleCommand extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $output = new SymfonyStyle($input, $output);
-        $this->mutex->acquireLock('DetectCorruptedActivitiesConsoleCommand');
+        $this->importDataLock->acquire();
 
         $this->outputConsoleIntro($output);
 

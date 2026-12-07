@@ -6,6 +6,7 @@ namespace App\Tests\Domain\Dashboard\SaveDashboardLayout;
 
 use App\Domain\Dashboard\SaveDashboardLayout\SaveDashboardLayout;
 use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
+use App\Infrastructure\Serialization\Input;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -13,12 +14,12 @@ class SaveDashboardLayoutTest extends TestCase
 {
     public function testFromPayload(): void
     {
-        $command = SaveDashboardLayout::fromPayload([
+        $command = SaveDashboardLayout::fromPayload(Input::from([
             'layout' => [
                 ['id' => '  dashboardWidget-a  ', 'width' => 33],
                 ['id' => 'dashboardWidget-b', 'width' => 100],
             ],
-        ]);
+        ]));
 
         $this->assertSame([
             ['id' => 'dashboardWidget-a', 'width' => 33],
@@ -34,7 +35,7 @@ class SaveDashboardLayoutTest extends TestCase
     {
         $this->expectExceptionObject(CouldNotDeserializeCommand::invalidPayload($expectedExceptionMessage));
 
-        SaveDashboardLayout::fromPayload($payload);
+        SaveDashboardLayout::fromPayload(Input::from($payload));
     }
 
     /**
@@ -74,11 +75,6 @@ class SaveDashboardLayoutTest extends TestCase
 
         yield 'out of range width' => [
             ['layout' => [['id' => 'dashboardWidget-a', 'width' => 42]]],
-            'Each layout item requires a "width" that is one of [33, 50, 66, 100].',
-        ];
-
-        yield 'width is not an integer' => [
-            ['layout' => [['id' => 'dashboardWidget-a', 'width' => '33']]],
             'Each layout item requires a "width" that is one of [33, 50, 66, 100].',
         ];
     }

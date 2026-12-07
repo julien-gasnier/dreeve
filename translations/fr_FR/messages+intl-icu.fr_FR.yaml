@@ -89,6 +89,8 @@ Components: Composants
 'Congrats! You achieved {numberOfPRs} PRs in this activity.': 'Félicitations ! Vous avez établi {numberOfPRs} records personnels lors de cette activité.'
 'Consider reducing load': 'Envisagez de réduire la charge'
 Consistency: Uniformité
+Copied: Copied
+'Copy link': 'Copy link'
 Cost: Cost
 'Could not determine your location': 'Could not determine your location'
 Country: Pays
@@ -127,6 +129,7 @@ Distance: Distance
 'Distance per month per gear': 'Distance par mois par matériel'
 'Doing a mix of cycling, running, swimming, and strength work increases your variety score.': 'Un mélange de vélo, de course, de natation et de renforcement musculaire augmente votre score de variété.'
 Download: Download
+'Download image': 'Download image'
 Duration: Durée
 'Dusting off the record books...': 'Dépoussiérage des livres de records...'
 'E-Bike Ride': 'Sortie en vélo électrique'
@@ -423,6 +426,7 @@ Search: Rechercher
 "See what's new": "See what's new"
 Segments: Segments
 Sep: Sept
+Share: Share
 Shifting: 'Changements de vitesse'
 'Show all columns': 'Voir toutes les colonnes'
 'Show information': 'Afficher les informations'

@@ -9,6 +9,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 
 final readonly class ConfigureWidget extends DomainCommand implements DeserializableCommand
 {
@@ -23,20 +24,17 @@ final readonly class ConfigureWidget extends DomainCommand implements Deserializ
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        if (!isset($payload['dashboardWidgetId']) || !is_string($payload['dashboardWidgetId']) || '' === trim($payload['dashboardWidgetId'])) {
-            throw CouldNotDeserializeCommand::invalidPayload('A "dashboardWidgetId" is required.');
-        }
-
-        $configuration = $payload['config'] ?? [];
-        if (!is_array($configuration)) {
+        $dashboardWidgetId = DashboardWidgetId::fromString($input->string('dashboardWidgetId') ?? throw CouldNotDeserializeCommand::invalidPayload('A "dashboardWidgetId" is required.'));
+        $configuration = $input->array('config');
+        if (null === $configuration && $input->has('config')) {
             throw CouldNotDeserializeCommand::invalidPayload('The "config" must be an object.');
         }
 
         return new self(
-            dashboardWidgetId: DashboardWidgetId::fromString(trim($payload['dashboardWidgetId'])),
-            configuration: $configuration,
+            dashboardWidgetId: $dashboardWidgetId,
+            configuration: $configuration ?? [],
         );
     }
 

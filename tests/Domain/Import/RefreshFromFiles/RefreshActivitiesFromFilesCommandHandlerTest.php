@@ -10,6 +10,7 @@ use App\Domain\Activity\ActivityWithRawData;
 use App\Domain\Activity\WorkoutRpe;
 use App\Domain\Import\FileImportId;
 use App\Domain\Import\FileImportRepository;
+use App\Domain\Import\Lock\ImportDataLock;
 use App\Domain\Import\RefreshFromFiles\ActivityFieldsToRefresh;
 use App\Domain\Import\RefreshFromFiles\RefreshActivitiesFromFiles;
 use App\Domain\Import\RefreshFromFiles\RefreshActivitiesFromFilesCommandHandler;
@@ -101,9 +102,6 @@ class RefreshActivitiesFromFilesCommandHandlerTest extends ContainerTestCase
     {
         parent::setUp();
 
-        $this->getConnection()->executeStatement(
-            'INSERT INTO KeyValue (`key`, `value`) VALUES (:key, :value)',
-            ['key' => 'lock.importData', 'value' => '{"lockAcquiredBy": "test"}']
-        );
+        $this->getContainer()->get(ImportDataLock::class)->acquire();
     }
 }

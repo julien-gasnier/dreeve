@@ -10,6 +10,7 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 
 final readonly class UpdateSettings extends DomainCommand implements DeserializableCommand
 {
@@ -24,17 +25,14 @@ final readonly class UpdateSettings extends DomainCommand implements Deserializa
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        $group = is_string($payload['group'] ?? null) ? SettingsGroup::tryFrom($payload['group']) : null;
-        if (null === $group) {
-            throw CouldNotDeserializeCommand::invalidPayload('A valid "group" is required.');
-        }
-
-        $data = $payload['data'] ?? [];
-        if (!is_array($data)) {
+        $group = SettingsGroup::tryFrom($input->string('group') ?? '') ?? throw CouldNotDeserializeCommand::invalidPayload('A valid "group" is required.');
+        $data = $input->array('data');
+        if (null === $data && $input->has('data')) {
             throw CouldNotDeserializeCommand::invalidPayload('"data" must be an object.');
         }
+        $data ??= [];
 
         try {
             if (SettingsGroup::GENERAL === $group) {

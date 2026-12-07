@@ -11,14 +11,12 @@ use App\Application\Import\FileImport\ImportActivityFiles\ImportActivityFiles;
 use App\Application\Import\ImportedActivities;
 use App\Application\Import\SendImportSuccessfulNotification\SendImportSuccessfulNotification;
 use App\Domain\Import\ImportMode;
+use App\Domain\Import\Lock\ImportDataLock;
+use App\Domain\Import\Lock\ImportDataLockIsAlreadyAcquired;
 use App\Domain\Import\WatchDirectory;
 use App\Infrastructure\CQRS\Command\Bus\CommandBus;
-use App\Infrastructure\DependencyInjection\Mutex\WithMutex;
 use App\Infrastructure\Doctrine\Migrations\RequiresUpToDateDatabaseSchema;
 use App\Infrastructure\Logging\LoggableConsoleOutput;
-use App\Infrastructure\Mutex\LockIsAlreadyAcquired;
-use App\Infrastructure\Mutex\LockName;
-use App\Infrastructure\Mutex\Mutex;
 use App\Infrastructure\Time\ResourceUsage\ResourceUsage;
 use Monolog\Attribute\WithMonologChannel;
 use Psr\Log\LoggerInterface;
@@ -30,7 +28,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[WithMonologChannel('daemon')]
-#[WithMutex(lockName: LockName::IMPORT_DATA)]
 #[RequiresUpToDateDatabaseSchema]
 #[AsCommand(name: RunFileImportConsoleCommand::NAME, description: 'Run file import', aliases: ['app:cron:run-file-import'])]
 final class RunFileImportConsoleCommand extends Command
@@ -42,7 +39,7 @@ final class RunFileImportConsoleCommand extends Command
         private readonly AppStatusChecker $appStatusChecker,
         private readonly WatchDirectory $watchDirectory,
         private readonly ResourceUsage $resourceUsage,
-        private readonly Mutex $mutex,
+        private readonly ImportDataLock $importDataLock,
         private readonly LoggerInterface $logger,
         private readonly ImportMode $importMode,
     ) {
@@ -73,8 +70,8 @@ final class RunFileImportConsoleCommand extends Command
         $this->resourceUsage->startTimer();
 
         try {
-            $this->mutex->acquireLock('runFileImport');
-        } catch (LockIsAlreadyAcquired) {
+            $this->importDataLock->acquire();
+        } catch (ImportDataLockIsAlreadyAcquired) {
             // Another process is importing data, postpone import.
             $output->writeln('<comment>Postponing file import, another process is importing data.</comment>');
 
@@ -93,17 +90,17 @@ final class RunFileImportConsoleCommand extends Command
             }
             $this->commandBus->dispatch(new CalculateActivityMetrics($output));
         } catch (AppIsNotReady $e) {
-            $this->mutex->releaseLock();
+            $this->importDataLock->release();
             $output->writeln(sprintf('<error>%s</error>', $e->getMessage()));
 
             return Command::SUCCESS;
         } catch (\Throwable $e) {
             $this->logger->error($e->getMessage());
-            $this->mutex->releaseLock();
+            $this->importDataLock->release();
             throw $e;
         }
 
-        $this->mutex->releaseLock();
+        $this->importDataLock->release();
 
         $this->resourceUsage->stopTimer();
         if (!$hasFilesToProcess) {

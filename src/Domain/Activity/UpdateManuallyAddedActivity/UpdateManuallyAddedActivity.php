@@ -6,8 +6,7 @@ namespace App\Domain\Activity\UpdateManuallyAddedActivity;
 
 use App\Domain\Activity\ActivityId;
 use App\Domain\Activity\ActivityName;
-use App\Domain\Activity\ProvideCaloriesFromPayload;
-use App\Domain\Activity\ProvideManuallyAddedActivityPayload;
+use App\Domain\Activity\ProvideActivityPayload;
 use App\Domain\Activity\SportType\SportType;
 use App\Domain\Activity\WorkoutType;
 use App\Domain\Gear\GearId;
@@ -18,13 +17,13 @@ use App\Infrastructure\CQRS\Command\Deserialize\CouldNotDeserializeCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\DeserializableCommand;
 use App\Infrastructure\CQRS\Command\Deserialize\ProvidesCommandName;
 use App\Infrastructure\CQRS\Command\DomainCommand;
+use App\Infrastructure\Serialization\Input;
 use App\Infrastructure\ValueObject\Time\SerializableDateTime;
 
 final readonly class UpdateManuallyAddedActivity extends DomainCommand implements DeserializableCommand
 {
-    use ProvideCaloriesFromPayload;
     use ProvideMediaItemsFromDropZonePayload;
-    use ProvideManuallyAddedActivityPayload;
+    use ProvideActivityPayload;
     use ProvidesCommandName;
 
     /**
@@ -52,31 +51,39 @@ final readonly class UpdateManuallyAddedActivity extends DomainCommand implement
     ) {
     }
 
-    public static function fromPayload(array $payload): self
+    public static function fromPayload(Input $input): self
     {
-        if (!isset($payload['activityId']) || !is_string($payload['activityId'])) {
-            throw CouldNotDeserializeCommand::invalidPayload('An "activityId" is required.');
-        }
-
-        [$newMediaItems, $removedMediaItems] = self::parseMediaItems($payload, 'mediaItems');
-        [$averageHeartRate, $maxHeartRate] = self::parseHeartRates($payload);
+        $activityId = $input->string('activityId') ?? throw CouldNotDeserializeCommand::invalidPayload('An "activityId" is required.');
+        $gearId = $input->string('gearId');
+        $workoutType = $input->string('workoutType');
+        [$newMediaItems, $removedMediaItems] = self::parseMediaItems(
+            input: $input,
+            payloadKey: 'mediaItems',
+        );
+        [$averageHeartRate, $maxHeartRate] = self::parseHeartRates($input);
 
         return new self(
-            activityId: ActivityId::fromString($payload['activityId']),
-            name: self::parseName($payload),
-            description: self::parseOptionalString($payload, 'description'),
-            sportType: self::parseSportType($payload),
-            workoutType: self::parseWorkoutType($payload),
-            startDateTime: self::parseStartDateTime($payload),
-            durationInSeconds: self::parseDurationInSeconds($payload),
-            distance: self::parsePositiveNumber($payload, 'distance'),
-            elevation: self::parsePositiveNumber($payload, 'elevation'),
-            gearId: self::parseGearId($payload),
-            calories: self::parseCalories($payload),
+            activityId: ActivityId::fromString($activityId),
+            name: ActivityName::fromString($input->string('name') ?? throw CouldNotDeserializeCommand::invalidPayload('A "name" is required.')),
+            description: $input->string('description'),
+            sportType: SportType::tryFrom($input->string('sportType') ?? '') ?? throw CouldNotDeserializeCommand::invalidPayload('A valid "sportType" is required.'),
+            workoutType: null === $workoutType ? null : (WorkoutType::tryFrom($workoutType) ?? throw CouldNotDeserializeCommand::invalidPayload('The "workoutType" is invalid.')),
+            startDateTime: self::parseStartDateTime($input),
+            durationInSeconds: self::parseDurationInSeconds($input),
+            distance: self::parsePositiveNumber(
+                input: $input,
+                key: 'distance',
+            ),
+            elevation: self::parsePositiveNumber(
+                input: $input,
+                key: 'elevation',
+            ),
+            gearId: null !== $gearId ? GearId::fromString($gearId) : null,
+            calories: self::parseCalories($input),
             averageHeartRate: $averageHeartRate,
             maxHeartRate: $maxHeartRate,
-            isCommute: self::parseIsCommute($payload),
-            isGroupActivity: self::parseIsGroupActivity($payload),
+            isCommute: $input->bool('isCommute') ?? false,
+            isGroupActivity: $input->bool('isGroupActivity') ?? false,
             newMediaItems: $newMediaItems,
             removedMediaItems: $removedMediaItems,
         );

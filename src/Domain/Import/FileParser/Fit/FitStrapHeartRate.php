@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Domain\Import\FileParser\Fit;
 
-final class FitStrapHeartRate
+use App\Infrastructure\Serialization\Input;
+
+final readonly class FitStrapHeartRate
 {
     private const float EVENT_TIMESTAMP_ROLLOVER = 4194304.0;
     private const int INVALID_BPM = 255;
@@ -12,27 +14,40 @@ final class FitStrapHeartRate
     private const int MAX_GAP_FILL_STEPS = 20;
 
     /**
-     * @param list<array<string, mixed>> $records
+     * @param list<array{float, int}> $samples
+     */
+    private function __construct(
+        private array $samples,
+    ) {
+    }
+
+    /**
      * @param list<array<string, mixed>> $hrMessages
+     */
+    public static function fromHrMessages(array $hrMessages): self
+    {
+        return new self(self::expandSamples($hrMessages));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $records
      *
      * @return list<array<string, mixed>>
      */
-    public static function mergeIntoRecords(array $records, array $hrMessages): array
+    public function mergeIntoRecords(array $records): array
     {
-        $samples = self::expandSamples($hrMessages);
-        if ([] === $samples) {
+        if ([] === $this->samples) {
             return $records;
         }
 
         $sampleIndex = 0;
-        $countSamples = count($samples);
+        $countSamples = count($this->samples);
         $rangeStart = null;
 
         foreach ($records as $key => $record) {
-            if (!is_numeric($record['timestamp'] ?? null)) {
+            if (null === $rangeEnd = Input::from($record)->float('timestamp')) {
                 continue;
             }
-            $rangeEnd = (float) $record['timestamp'];
             if (null === $rangeStart || $rangeStart >= $rangeEnd) {
                 $rangeStart = $rangeEnd - 1.0;
                 $sampleIndex = max(0, $sampleIndex - 1);
@@ -41,7 +56,7 @@ final class FitStrapHeartRate
             $sum = 0;
             $count = 0;
             while ($sampleIndex < $countSamples) {
-                [$timestamp, $bpm] = $samples[$sampleIndex];
+                [$timestamp, $bpm] = $this->samples[$sampleIndex];
                 if ($timestamp > $rangeEnd) {
                     break;
                 }
@@ -74,11 +89,13 @@ final class FitStrapHeartRate
         $samples = [];
 
         foreach ($hrMessages as $hrMessage) {
-            $eventTimestamps = array_values(is_array($hrMessage['event_timestamp'] ?? null) ? $hrMessage['event_timestamp'] : [$hrMessage['event_timestamp'] ?? null]);
-            $bpms = array_values(is_array($hrMessage['filtered_bpm'] ?? null) ? $hrMessage['filtered_bpm'] : [$hrMessage['filtered_bpm'] ?? null]);
+            $message = Input::from($hrMessage);
+            $eventTimestamps = array_values($message->array('event_timestamp') ?? [$message->float('event_timestamp')]);
+            $bpms = array_values($message->array('filtered_bpm') ?? [$message->float('filtered_bpm')]);
 
-            if (is_numeric($hrMessage['timestamp'] ?? null) && 1 === count($eventTimestamps) && is_numeric($eventTimestamps[0] ?? null)) {
-                $anchorTimestamp = (float) $hrMessage['timestamp'] + (is_numeric($hrMessage['fractional_timestamp'] ?? null) ? (float) $hrMessage['fractional_timestamp'] : 0.0);
+            $messageTimestamp = $message->float('timestamp');
+            if (null !== $messageTimestamp && 1 === count($eventTimestamps) && is_numeric($eventTimestamps[0])) {
+                $anchorTimestamp = $messageTimestamp + ($message->float('fractional_timestamp') ?? 0.0);
                 $anchorEventTimestamp = (float) $eventTimestamps[0];
             }
             if (null === $anchorTimestamp || null === $anchorEventTimestamp) {
